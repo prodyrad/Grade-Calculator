@@ -1,0 +1,258 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Grade Calculator</title>
+    <style>
+      body { font-family: Arial, sans-serif; max-width: 900px; margin: 30px auto; padding: 0 16px; }
+      h1 { margin-bottom: 8px; }
+      .sub { color: #444; margin-bottom: 20px; }
+      .card { border: 1px solid #ddd; border-radius: 12px; padding: 16px; margin: 14px 0; }
+      table { width: 100%; border-collapse: collapse; }
+      th, td { padding: 10px; border-bottom: 1px solid #eee; vertical-align: middle; }
+      th { text-align: left; }
+      input[type="text"], input[type="number"] {
+        width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 8px;
+      }
+      input[type="range"] { width: 100%; }
+      .row-actions button {
+        padding: 8px 10px; border: 1px solid #ccc; background: white; border-radius: 8px; cursor: pointer;
+      }
+      .row-actions button:hover { background: #f5f5f5; }
+      .controls { display: flex; gap: 10px; flex-wrap: wrap; }
+      .controls button {
+        padding: 10px 12px; border: 1px solid #ccc; background: white; border-radius: 10px; cursor: pointer;
+      }
+      .controls button:hover { background: #f5f5f5; }
+      .pill { display: inline-block; padding: 6px 10px; border-radius: 999px; border: 1px solid #ccc; }
+      .warn { border-color: #d9a300; background: #fff7d6; }
+      .ok { border-color: #2e7d32; background: #e8f5e9; }
+      .bad { border-color: #c62828; background: #ffebee; }
+      .result { font-size: 20px; font-weight: 700; }
+      .muted { color: #666; }
+      .small { font-size: 12px; color: #666; }
+    </style>
+  </head>
+
+  <body>
+    <h1>Grade Calculator</h1>
+    <div class="sub">Enter your grades and adjust weights with sliders. Try to make total weight = 100%.</div>
+
+    <div class="card">
+      <div class="controls">
+        <button id="addRowBtn" type="button">+ Add Row</button>
+        <button id="normalizeBtn" type="button">Normalize weights to 100%</button>
+        <span id="weightStatus" class="pill">Total Weight: 0%</span>
+        <span class="pill">Final: <span id="finalPct" class="result">—</span></span>
+        <span class="pill">Letter: <span id="letter" class="result">—</span></span>
+      </div>
+      <div class="small muted" style="margin-top:10px;">
+        Tip: If total weight isn’t 100%, the calculator still works by using only the filled rows, but it will warn you.
+      </div>
+    </div>
+
+    <div class="card">
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 28%;">Name</th>
+            <th style="width: 18%;">Grade (%)</th>
+            <th style="width: 40%;">Weight (%)</th>
+            <th style="width: 14%;">Remove</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+
+    <script>
+      // --- Helpers ---
+      function clamp(n, a, b) { return Math.max(a, Math.min(b, n)); }
+
+      function letterFromPct(pct) {
+        if (pct === null) return "—";
+        if (pct >= 93) return "A";
+        if (pct >= 90) return "A-";
+        if (pct >= 87) return "B+";
+        if (pct >= 83) return "B";
+        if (pct >= 80) return "B-";
+        if (pct >= 77) return "C+";
+        if (pct >= 73) return "C";
+        if (pct >= 70) return "C-";
+        if (pct >= 67) return "D+";
+        if (pct >= 63) return "D";
+        if (pct >= 60) return "D-";
+        return "F";
+      }
+
+      // --- DOM ---
+      const rowsTbody = document.getElementById("rows");
+      const addRowBtn = document.getElementById("addRowBtn");
+      const normalizeBtn = document.getElementById("normalizeBtn");
+      const weightStatus = document.getElementById("weightStatus");
+      const finalPctEl = document.getElementById("finalPct");
+      const letterEl = document.getElementById("letter");
+
+      // --- Row creation ---
+      function makeRow({name="", grade="", weight=20} = {}) {
+        const tr = document.createElement("tr");
+
+        tr.innerHTML = `
+          <td>
+            <input type="text" class="name" placeholder="Homework, Tests, Quiz..." value="${name}">
+          </td>
+          <td>
+            <input type="number" class="grade" min="0" max="100" step="0.1" placeholder="e.g. 92.5" value="${grade}">
+            <div class="small muted">0–100</div>
+          </td>
+          <td>
+            <input type="range" class="weight" min="0" max="100" step="1" value="${weight}">
+            <div class="small">
+              Weight: <span class="weightLabel">${weight}</span>%
+            </div>
+          </td>
+          <td class="row-actions">
+            <button type="button" class="removeBtn">X</button>
+          </td>
+        `;
+
+        // Wire events
+        const gradeInput = tr.querySelector(".grade");
+        const weightSlider = tr.querySelector(".weight");
+        const weightLabel = tr.querySelector(".weightLabel");
+        const removeBtn = tr.querySelector(".removeBtn");
+
+        function onAnyChange() {
+          // keep weight label synced
+          weightLabel.textContent = weightSlider.value;
+          // clamp grade display if user types weird stuff
+          if (gradeInput.value !== "") {
+            const g = Number(gradeInput.value);
+            if (!Number.isFinite(g)) gradeInput.value = "";
+            else gradeInput.value = String(clamp(g, 0, 100));
+          }
+          recalc();
+        }
+
+        gradeInput.addEventListener("input", onAnyChange);
+        weightSlider.addEventListener("input", onAnyChange);
+        removeBtn.addEventListener("click", () => {
+          tr.remove();
+          recalc();
+        });
+
+        rowsTbody.appendChild(tr);
+        recalc();
+      }
+
+      // --- Main calculation ---
+      function recalc() {
+        const trs = Array.from(rowsTbody.querySelectorAll("tr"));
+
+        let totalWeight = 0;
+        let usedWeight = 0;
+        let weightedSum = 0;
+
+        for (const tr of trs) {
+          const gradeStr = tr.querySelector(".grade").value.trim();
+          const weight = Number(tr.querySelector(".weight").value);
+
+          totalWeight += weight;
+
+          // Only include rows that actually have a grade
+          if (gradeStr !== "") {
+            const grade = Number(gradeStr);
+            if (Number.isFinite(grade)) {
+              usedWeight += weight;
+              weightedSum += (grade * weight);
+            }
+          }
+        }
+
+        // Final percent uses only rows with grades filled in.
+        let finalPct = null;
+        if (usedWeight > 0) finalPct = weightedSum / usedWeight;
+
+        // Update UI
+        const totalRounded = Math.round(totalWeight);
+        weightStatus.textContent = `Total Weight: ${totalRounded}%`;
+
+        // status pill coloring
+        weightStatus.classList.remove("ok", "warn", "bad");
+        if (trs.length === 0) {
+          weightStatus.classList.add("warn");
+        } else if (totalRounded === 100) {
+          weightStatus.classList.add("ok");
+        } else if (totalRounded >= 80 && totalRounded <= 120) {
+          weightStatus.classList.add("warn");
+        } else {
+          weightStatus.classList.add("bad");
+        }
+
+        if (finalPct === null) {
+          finalPctEl.textContent = "—";
+          letterEl.textContent = "—";
+        } else {
+          finalPctEl.textContent = `${finalPct.toFixed(2)}%`;
+          letterEl.textContent = letterFromPct(finalPct);
+        }
+      }
+
+      // --- Normalize weights so total becomes 100% (proportionally) ---
+      function normalizeWeights() {
+        const trs = Array.from(rowsTbody.querySelectorAll("tr"));
+        if (trs.length === 0) return;
+
+        const weights = trs.map(tr => Number(tr.querySelector(".weight").value));
+        const sum = weights.reduce((a, b) => a + b, 0);
+        if (sum === 0) {
+          // If all are 0, make them equal
+          const base = Math.floor(100 / trs.length);
+          let remaining = 100 - base * trs.length;
+          trs.forEach((tr, i) => {
+            const w = base + (remaining > 0 ? 1 : 0);
+            remaining -= (remaining > 0 ? 1 : 0);
+            tr.querySelector(".weight").value = String(w);
+            tr.querySelector(".weightLabel").textContent = String(w);
+          });
+          recalc();
+          return;
+        }
+
+        // Scale each weight, then fix rounding so total = 100
+        let scaled = weights.map(w => Math.round((w / sum) * 100));
+        let diff = 100 - scaled.reduce((a, b) => a + b, 0);
+
+        // Fix rounding diff by adjusting largest weights
+        const idxBySize = scaled
+          .map((w, i) => [w, i])
+          .sort((a, b) => b[0] - a[0])
+          .map(pair => pair[1]);
+
+        let k = 0;
+        while (diff !== 0 && k < 1000) {
+          const i = idxBySize[k % idxBySize.length];
+          if (diff > 0) { scaled[i] += 1; diff -= 1; }
+          else if (diff < 0 && scaled[i] > 0) { scaled[i] -= 1; diff += 1; }
+          k++;
+        }
+
+        trs.forEach((tr, i) => {
+          tr.querySelector(".weight").value = String(scaled[i]);
+          tr.querySelector(".weightLabel").textContent = String(scaled[i]);
+        });
+        recalc();
+      }
+
+      // Buttons
+      addRowBtn.addEventListener("click", () => makeRow({}));
+      normalizeBtn.addEventListener("click", normalizeWeights);
+
+      // Default rows
+      makeRow({ name: "Homework", grade: "", weight: 20 });
+      makeRow({ name: "Quizzes",  grade: "", weight: 20 });
+      makeRow({ name: "Tests",    grade: "", weight: 60 });
+    </script>
+  </body>
+</html>
